@@ -1,85 +1,67 @@
-// Ember Duel — an original two-duelist card battler. Vanilla JS, zero network requests.
-// Rules: 20 life each; mana grows by 1 each turn (cap 8) and refills; draw 1 per turn.
+// Ember Duel — an original two-duelist card battler. Vanilla JS modules, zero network requests.
+// Rules: 20 life each (Vex has 18 on Squire, 22 on Warlord); mana grows by 1 each turn
+// (cap 8) and refills; draw 1 per turn; hands hold at most 8 cards; drawing from an
+// empty deck deals escalating fatigue damage (1, then 2, then 3…).
 // Creatures cannot attack the turn they are summoned unless they have Charge.
-// Attacking creatures deal their attack to each other; spells deal damage, heal or draw.
-'use strict';
+// Guard creatures must be attacked first; Shield ignores the first damage taken.
+// Attacking creatures deal their attack to each other; spells deal damage (single
+// target or all enemy creatures), heal, buff, or draw. One free mulligan opens the duel.
+import { BYID, buildDeck, keywordBadges, rnd } from './cards.js';
+import { sfx, setMuted, isMuted } from './sound.js';
+import { createAi } from './ai.js';
 
-// ---------- deterministic RNG (seeded so screenshot scenes are stable) ----------
 const params = new URLSearchParams(location.search);
-let rngState = (parseInt(params.get('seed') || '7', 10) >>> 0) || 7;
-function rnd() { rngState = (rngState * 1664525 + 1013904223) >>> 0; return rngState / 4294967296; }
-function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
-
-// ---------- card pool (original names/art glyphs) ----------
-const POOL = [
-  { id:'cinder',  name:'Cinder Imp',      el:'flame', icon:'👺', cost:1, atk:2, hp:1, text:'A spark with attitude.' },
-  { id:'emberfox',name:'Ember Fox',       el:'flame', icon:'🦊', cost:2, atk:3, hp:2, text:'⚡ Charge — attacks at once.', charge:true },
-  { id:'pyre',    name:'Pyre Knight',     el:'flame', icon:'🔥', cost:4, atk:4, hp:4, text:'His sword never cools.' },
-  { id:'magma',   name:'Magma Colossus',  el:'flame', icon:'🌋', cost:6, atk:7, hp:7, text:'The mountain walks.', rare:true },
-  { id:'phoenix', name:'Ash Phoenix',     el:'flame', icon:'🦅', cost:7, atk:6, hp:6, text:'⚡ Charge. Death is a habit it breaks.', charge:true, legend:true },
-  { id:'tidepup', name:'Tide Pup',        el:'tide',  icon:'🐙', cost:1, atk:1, hp:3, text:'Eight arms, zero fear.' },
-  { id:'wave',    name:'Wave Dancer',     el:'tide',  icon:'🧜‍♀️', cost:3, atk:3, hp:3, text:'The surf keeps her tempo.' },
-  { id:'levi',    name:'Deep Leviathan',  el:'tide',  icon:'🐋', cost:7, atk:8, hp:8, text:'It remembers every drowned bell.', legend:true },
-  { id:'sprout',  name:'Sprout Sprite',   el:'grove', icon:'🌱', cost:1, atk:1, hp:2, text:'Small, stubborn, photosynthetic.' },
-  { id:'thorn',   name:'Thornback Bear',  el:'grove', icon:'🐻', cost:4, atk:4, hp:5, text:'Hugs are not advised.' },
-  { id:'elder',   name:'Elder Treant',    el:'grove', icon:'🌳', cost:6, atk:5, hp:9, text:'Older than the duel itself.', rare:true },
-  { id:'stargaze',name:'Star Golem',      el:'star',  icon:'🗿', cost:5, atk:5, hp:6, text:'Carved from a fallen wish.', rare:true },
-  { id:'comet',   name:'Comet Rider',     el:'star',  icon:'☄️', cost:3, atk:4, hp:2, text:'⚡ Charge — rides the tail of light.', charge:true },
-  { id:'bolt',    name:'Ember Bolt',      el:'flame', icon:'💥', cost:2, spell:'damage', amount:3, text:'Spell: deal 3 damage to any target.' },
-  { id:'surge',   name:'Tidal Surge',     el:'tide',  icon:'🌊', cost:4, spell:'damage', amount:5, text:'Spell: deal 5 damage to any target.', rare:true },
-  { id:'bloom',   name:'Second Bloom',    el:'grove', icon:'🌸', cost:2, spell:'heal', amount:5, text:'Spell: restore 5 life to your hero.' },
-  { id:'omen',    name:'Star Omen',       el:'star',  icon:'🔮', cost:3, spell:'draw', amount:2, text:'Spell: draw 2 cards.' },
-];
-const BYID = Object.fromEntries(POOL.map(c => [c.id, c]));
-function buildDeck() {
-  const ids = ['cinder','cinder','emberfox','emberfox','pyre','pyre','magma','phoenix','tidepup','tidepup','wave','wave','levi','sprout','sprout','thorn','thorn','elder','stargaze','comet','comet','bolt','bolt','surge','bloom','omen'];
-  return shuffle(ids.map(id => ({ ...BYID[id], uid: id + '-' + Math.floor(rnd() * 1e9) })));
-}
-
-// ---------- sound (WebAudio synth, no assets) ----------
-let AC = null;
-function beep(freq, dur = 0.09, type = 'triangle', vol = 0.12, when = 0) {
-  try {
-    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
-    const t = AC.currentTime + when, o = AC.createOscillator(), g = AC.createGain();
-    o.type = type; o.frequency.setValueAtTime(freq, t);
-    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t + dur);
-  } catch (e) { /* silent */ }
-}
-const sfx = {
-  play: () => { beep(392, .08); beep(587, .1, 'triangle', .12, .06); },
-  attack: () => { beep(160, .12, 'sawtooth', .14); beep(90, .14, 'square', .1, .04); },
-  hurt: () => beep(220, .1, 'square', .1),
-  heal: () => { beep(523, .1); beep(784, .12, 'triangle', .12, .07); },
-  draw: () => beep(660, .06, 'sine', .08),
-  win: () => [523, 659, 784, 1047].forEach((f, i) => beep(f, .16, 'triangle', .13, i * .11)),
-  lose: () => [392, 330, 262, 196].forEach((f, i) => beep(f, .18, 'triangle', .12, i * .12)),
+const HAND_LIMIT = 8;
+const DIFFS = {
+  squire:  { label: 'Squire',  foeHp: 18 },
+  knight:  { label: 'Knight',  foeHp: 20 },
+  warlord: { label: 'Warlord', foeHp: 22 },
 };
+let difficulty = 'knight';
 
 // ---------- state ----------
 const $ = id => document.getElementById(id);
 let G = null;
 function newGame() {
   G = {
-    turn: 0, active: 'me', over: false,
-    me:  { hp: 20, mana: 0, maxMana: 0, deck: buildDeck(), hand: [], board: [] },
-    foe: { hp: 20, mana: 0, maxMana: 0, deck: buildDeck(), hand: [], board: [] },
-    selHand: -1, selAtk: -1, spellTarget: false,
+    turn: 0, active: 'me', over: false, mulliganUsed: false, actedThisDuel: false,
+    me:  { hp: 20, mana: 0, maxMana: 0, fatigue: 0, deck: buildDeck(), hand: [], board: [] },
+    foe: { hp: DIFFS[difficulty].foeHp, mana: 0, maxMana: 0, fatigue: 0, deck: buildDeck(), hand: [], board: [] },
+    selHand: -1, selAtk: -1, spellTarget: false, spellKind: null,
     stats: { damage: 0, cards: 0 },
     logLines: [],
   };
-  for (let i = 0; i < 4; i++) { drawCard('me'); drawCard('foe'); }
+  for (let i = 0; i < 4; i++) { drawCard('me', true); drawCard('foe', true); }
   startTurn('me');
 }
 function drawCard(who, silent) {
   const p = G[who];
-  if (!p.deck.length) { p.hp -= 1; log((who === 'me' ? 'You' : 'Vex') + ' draws from an empty deck — 1 fatigue damage!'); return; }
-  p.hand.push(p.deck.pop()); if (!silent) sfx.draw();
+  if (!p.deck.length) {
+    p.fatigue++;
+    p.hp -= p.fatigue;
+    log((who === 'me' ? 'You draw' : 'Vex draws') + ' from an empty deck — ' + p.fatigue + ' fatigue damage!');
+    floatText($(who === 'me' ? 'myHero' : 'foeHero'), '-' + p.fatigue);
+    checkEnd();
+    return;
+  }
+  const card = p.deck.pop();
+  if (p.hand.length >= HAND_LIMIT) { log((who === 'me' ? 'Your' : "Vex's") + ' hand is full — ' + card.name + ' burns away!'); return; }
+  p.hand.push(card); if (!silent) sfx.draw();
+}
+function mulligan() {
+  if (!G || G.over || G.mulliganUsed || G.actedThisDuel || G.active !== 'me') return;
+  G.mulliganUsed = true;
+  const p = G.me;
+  p.deck.push(...p.hand); p.hand = [];
+  // reshuffle the returned cards back in, then draw a fresh hand of 4
+  for (let i = p.deck.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [p.deck[i], p.deck[j]] = [p.deck[j], p.deck[i]]; }
+  for (let i = 0; i < 4; i++) drawCard('me', true);
+  log('You mulligan — a fresh opening hand.');
+  render();
 }
 function log(msg) { G.logLines.unshift(msg); G.logLines = G.logLines.slice(0, 7); $('status').textContent = msg; }
 function startTurn(who) {
-  G.active = who; G.selHand = -1; G.selAtk = -1; G.spellTarget = false;
+  G.active = who; G.selHand = -1; G.selAtk = -1; G.spellTarget = false; G.spellKind = null;
   const p = G[who];
   if (who === 'me') G.turn++;
   p.maxMana = Math.min(8, p.maxMana + 1); p.mana = p.maxMana;
@@ -94,11 +76,13 @@ function hint(txt) { const h = $('hint'); if (!txt) { h.style.display = 'none'; 
 
 // ---------- combat ----------
 function summon(who, card) {
-  const m = { ...card, curHp: card.hp, ready: !!card.charge, justPlayed: !card.charge };
+  const m = { ...card, curHp: card.hp, ready: !!card.charge, justPlayed: !card.charge, shieldUp: !!card.shield, fresh: true };
   G[who].board.push(m);
   log((who === 'me' ? 'You summon ' : 'Vex summons ') + card.name + '.');
   sfx.play();
+  if (card.drawOnSummon) { drawCard(who); log(card.name + ' scribes a new card.'); }
 }
+function guardsUp(who) { return G[who].board.some(m => m.guard); }
 function damageHero(who, n, el) {
   G[who].hp -= n;
   if (who === 'foe') G.stats.damage += n;
@@ -109,9 +93,34 @@ function damageHero(who, n, el) {
 }
 function damageMinion(who, idx, n) {
   const m = G[who].board[idx]; if (!m) return;
+  const el = document.querySelector(`[data-board="${who}-${idx}"]`);
+  if (m.shieldUp && n > 0) {
+    m.shieldUp = false;
+    floatText(el, '✦ blocked', true);
+    log(m.name + "'s shield absorbs the blow!");
+    sfx.shield();
+    return;
+  }
   m.curHp -= n;
-  floatText(document.querySelector(`[data-board="${who}-${idx}"]`), '-' + n);
+  m.hit = true;
+  floatText(el, '-' + n);
   if (who === 'foe') G.stats.damage += n;
+}
+function lunge(atkWho, atkIdx, defWho, defIdx) {
+  // Visual only: a clone of the attacker lunges at its target; the rules resolve at once.
+  const aEl = document.querySelector(`[data-board="${atkWho}-${atkIdx}"]`);
+  const dEl = defIdx < 0 ? $(defWho === 'me' ? 'myHero' : 'foeHero') : document.querySelector(`[data-board="${defWho}-${defIdx}"]`);
+  if (!aEl || !dEl) return;
+  const a = aEl.getBoundingClientRect(), d = dEl.getBoundingClientRect();
+  const clone = aEl.cloneNode(true);
+  clone.classList.add('lungeclone');
+  clone.style.left = a.left + 'px'; clone.style.top = a.top + 'px';
+  clone.style.width = a.width + 'px'; clone.style.height = a.height + 'px';
+  document.body.appendChild(clone);
+  requestAnimationFrame(() => {
+    clone.style.transform = `translate(${(d.left + d.width / 2 - a.left - a.width / 2) * 0.72}px, ${(d.top + d.height / 2 - a.top - a.height / 2) * 0.72}px) scale(1.08)`;
+  });
+  setTimeout(() => clone.remove(), 260);
 }
 function cleanup() {
   for (const who of ['me', 'foe']) {
@@ -121,6 +130,7 @@ function cleanup() {
 function attack(atkWho, atkIdx, defWho, defIdx) { // defIdx -1 = hero
   const a = G[atkWho].board[atkIdx]; if (!a || !a.ready) return;
   a.ready = false; sfx.attack();
+  lunge(atkWho, atkIdx, defWho, defIdx);
   if (defIdx < 0) {
     log(a.name + ' strikes ' + (defWho === 'me' ? 'you' : 'Vex') + ' for ' + a.atk + '!');
     damageHero(defWho, a.atk);
@@ -138,6 +148,20 @@ function castSpell(who, card, target) { // target: {who, idx} idx -1 hero
     log((who === 'me' ? 'You cast ' : 'Vex casts ') + card.name + ' for ' + card.amount + '!');
     if (target.idx < 0) damageHero(target.who, card.amount); else damageMinion(target.who, target.idx, card.amount);
     cleanup();
+  } else if (card.spell === 'aoe') {
+    const enemy = who === 'me' ? 'foe' : 'me';
+    log((who === 'me' ? 'You unleash ' : 'Vex unleashes ') + card.name + ' — ' + card.amount + ' damage to all ' + (enemy === 'me' ? 'your' : "Vex's") + ' creatures!');
+    sfx.nova();
+    G[enemy].board.forEach((m, i) => damageMinion(enemy, i, card.amount));
+    cleanup();
+  } else if (card.spell === 'buff') {
+    const m = G[target.who].board[target.idx];
+    if (m) {
+      m.atk += card.amount; m.hp += card.amount; m.curHp += card.amount; m.hit = true;
+      floatText(document.querySelector(`[data-board="${target.who}-${target.idx}"]`), '+' + card.amount + '/+' + card.amount, true);
+      log((who === 'me' ? 'You bless ' : 'Vex blesses ') + m.name + ' (+' + card.amount + '/+' + card.amount + ').');
+      sfx.buff();
+    }
   } else if (card.spell === 'heal') {
     G[who].hp = Math.min(20, G[who].hp + card.amount);
     floatText($(who === 'me' ? 'myHero' : 'foeHero'), '+' + card.amount, true); sfx.heal();
@@ -153,12 +177,33 @@ function checkEnd() {
   if (G.foe.hp <= 0 || G.me.hp <= 0) {
     G.over = true;
     const won = G.foe.hp <= 0;
+    saveRecord(won);
     setTimeout(() => showEnd(won), 700);
     won ? sfx.win() : sfx.lose();
   }
 }
+// ---------- duel record (best-effort local storage) ----------
+function loadRecord() {
+  try { return JSON.parse(localStorage.getItem('ember-duel-record')) || { wins: 0, losses: 0, bestTurns: null }; }
+  catch (e) { return { wins: 0, losses: 0, bestTurns: null }; }
+}
+function saveRecord(won) {
+  const r = loadRecord();
+  if (won) { r.wins++; if (r.bestTurns === null || G.turn < r.bestTurns) r.bestTurns = G.turn; }
+  else r.losses++;
+  try { localStorage.setItem('ember-duel-record', JSON.stringify(r)); } catch (e) { /* storage unavailable */ }
+  renderRecord();
+}
+function renderRecord() {
+  const r = loadRecord();
+  const txt = (r.wins + r.losses) === 0 ? 'No duels yet — the embers await.' :
+    `Record: ${r.wins}W – ${r.losses}L` + (r.bestTurns ? ` · fastest win ${r.bestTurns} turns` : '');
+  const el = $('record'); if (el) el.textContent = txt;
+  const el2 = $('endRecord'); if (el2) el2.textContent = txt;
+}
 function showEnd(won) {
   $('table').classList.remove('on'); document.body.classList.remove('playing'); $('endturn').disabled = true; hint(null);
+  $('mulligan').style.display = 'none'; $('banner').classList.remove('show');
   $('endTitle').textContent = won ? 'VICTORY' : 'DEFEAT';
   $('endTitle').className = 'endtitle ' + (won ? 'win' : 'loss');
   $('endSub').textContent = won ? 'The embers bow to you' : 'Vex scatters your ashes… this time';
@@ -169,73 +214,40 @@ function showEnd(won) {
   $('endScreen').classList.add('on');
 }
 
-// ---------- AI ----------
-function aiTurn() {
-  if (G.over) return;
-  const p = G.foe;
-  let guard = 0;
-  const playOne = () => {
-    if (G.over || guard++ > 12) { aiAttack(); return; }
-    const playable = p.hand.map((c, i) => [c, i]).filter(([c]) => c.cost <= p.mana);
-    if (!playable.length) { aiAttack(); return; }
-    playable.sort((a, b) => (b[0].cost - a[0].cost));
-    const [card, idx] = playable[0];
-    p.mana -= card.cost; p.hand.splice(idx, 1);
-    if (card.spell) {
-      if (card.spell === 'damage') {
-        // lethal check, else kill biggest threat, else face
-        if (G.me.hp <= card.amount) castSpell('foe', card, { who: 'me', idx: -1 });
-        else {
-          let best = -1, bestVal = -1;
-          G.me.board.forEach((m, i) => { if (m.curHp <= card.amount && m.atk > bestVal) { bestVal = m.atk; best = i; } });
-          castSpell('foe', card, best >= 0 ? { who: 'me', idx: best } : { who: 'me', idx: -1 });
-        }
-      } else if (card.spell === 'heal') {
-        if (p.hp <= 14) castSpell('foe', card, { who: 'foe', idx: -1 }); else { p.hand.push(card); p.mana += card.cost; aiAttack(); return; }
-      } else castSpell('foe', card, { who: 'foe', idx: -1 });
-    } else {
-      if (p.board.length >= 6) { p.hand.push(card); p.mana += card.cost; aiAttack(); return; }
-      summon('foe', card); render();
-    }
-    setTimeout(playOne, 620);
-  };
-  const aiAttack = () => {
-    let step = 0;
-    const swing = () => {
-      if (G.over) return;
-      const ready = G.foe.board.map((m, i) => [m, i]).filter(([m]) => m.ready);
-      if (!ready.length || step++ > 8) { setTimeout(() => { if (!G.over) startTurn('me'); }, 500); return; }
-      const [m, i] = ready[0];
-      // trade up if possible, else go face; take lethal
-      const faceDmg = G.foe.board.filter(x => x.ready).reduce((s, x) => s + x.atk, 0);
-      let target = -1;
-      if (faceDmg < G.me.hp) {
-        let bestVal = -1;
-        G.me.board.forEach((d, di) => { if (d.curHp <= m.atk && d.atk > bestVal && d.atk >= m.curHp - 1) { bestVal = d.atk; target = di; } });
-      }
-      attack('foe', i, 'me', target);
-      setTimeout(swing, 640);
-    };
-    swing();
-  };
-  playOne();
-}
+// ---------- AI (see ai.js: squire / knight / warlord) ----------
+const { aiTurn } = createAi({
+  getG: () => G,
+  getDiff: () => difficulty,
+  attack, castSpell, summon, render, startTurn, rnd,
+});
 
 // ---------- rendering ----------
 function cardHTML(c, cls, extra) {
   const badges = c.spell
     ? `<div class="cost">${c.cost}</div>`
     : `<div class="cost">${c.cost}</div><div class="atk">${c.atk}</div><div class="chp">${c.hp}</div>`;
+  const kws = keywordBadges(c);
+  const kwHTML = kws.length ? `<div class="kws">${kws.map(k => `<span class="kw">${k}</span>`).join('')}</div>` : '';
   return `<div class="${cls} ${c.el}${c.rare ? ' rare' : ''}${c.legend ? ' legend' : ''}" ${extra || ''}>
-    ${badges}<div class="art">${c.icon}</div><div class="cname">${c.name}</div><div class="ctext">${c.text}</div></div>`;
+    ${badges}<div class="art">${c.icon}</div><div class="cname">${c.name}</div>${kwHTML}<div class="ctext">${c.text}</div></div>`;
 }
 function minionHTML(m, who, i) {
   const ready = who === 'me' && G.active === 'me' && m.ready && !G.over;
-  const targetable = (G.active === 'me' && who === 'foe' && (G.selAtk >= 0 || G.spellTarget));
-  return `<div class="minion ${m.el}${ready ? ' ready' : ''}${G.selAtk === i && who === 'me' ? ' selected' : ''}${targetable ? ' targetable' : ''}${!m.ready && m.justPlayed ? ' sleeping' : ''}"
-    data-board="${who}-${i}" tabindex="0" role="button" aria-label="${m.name}, attack ${m.atk}, health ${m.curHp}">
+  // Creature attacks must go through Guard; damage spells may pick any target;
+  // a buff spell targets friendly creatures only.
+  let targetable = false;
+  if (G.active === 'me' && !G.over) {
+    if (G.spellTarget && G.spellKind === 'buff') targetable = who === 'me';
+    else if (G.spellTarget) targetable = who === 'foe';
+    else if (G.selAtk >= 0 && who === 'foe') targetable = !guardsUp('foe') || !!m.guard;
+  }
+  const kws = keywordBadges(m);
+  const kwHTML = kws.length ? `<div class="kws">${kws.map(k => `<span class="kw">${k}</span>`).join('')}</div>` : '';
+  const status = m.shieldUp ? '✦ Shield up' : (m.ready ? 'Ready to attack' : 'Resting');
+  return `<div class="minion ${m.el}${ready ? ' ready' : ''}${G.selAtk === i && who === 'me' ? ' selected' : ''}${targetable ? ' targetable' : ''}${!m.ready && m.justPlayed ? ' sleeping' : ''}${m.guard ? ' guardm' : ''}${m.shieldUp ? ' shieldm' : ''}${m.fresh ? ' summoned' : ''}${m.hit ? ' hit' : ''}"
+    data-board="${who}-${i}" tabindex="0" role="button" aria-label="${m.name}, attack ${m.atk}, health ${m.curHp}${m.guard ? ', Guard' : ''}${m.shieldUp ? ', Shield up' : ''}">
     ${!m.ready && m.justPlayed ? '<div class="zzz">💤</div>' : ''}
-    <div class="art">${m.icon}</div><div class="cname">${m.name}</div><div class="ctext">${m.charge ? '⚡ Charge' : (m.ready ? 'Ready to attack' : 'Resting')}</div>
+    <div class="art">${m.icon}</div><div class="cname">${m.name}</div>${kwHTML}<div class="ctext">${status}</div>
     <div class="atk">${m.atk}</div><div class="chp${m.curHp < m.hp ? ' hurt' : ''}">${m.curHp}</div></div>`;
 }
 function manaHTML(p) {
@@ -266,17 +278,28 @@ function render() {
     return cardHTML(c, 'card' + (ok ? ' playable' : ' unplayable') + (G.selHand === i ? ' selected' : ''),
       `data-hand="${i}" tabindex="0" role="button" aria-label="${c.name}, cost ${c.cost}${c.spell ? ', spell' : `, attack ${c.atk}, health ${c.hp}`}"`);
   }).join('');
-  $('foeHero').classList.toggle('targetable', G.active === 'me' && (G.selAtk >= 0 || G.spellTarget));
+  // Vex himself can be targeted by spells always, by creatures only when no Guard stands.
+  const heroTargetable = G.active === 'me' && !G.over &&
+    ((G.spellTarget && G.spellKind === 'damage') || (G.selAtk >= 0 && !guardsUp('foe')));
+  $('foeHero').classList.toggle('targetable', heroTargetable);
+  $('myHero').classList.toggle('lowhp', G.me.hp <= 6 && !G.over);
+  $('foeHero').classList.toggle('lowhp', G.foe.hp <= 6 && !G.over);
   $('endturn').disabled = !(G.active === 'me' && !G.over);
   $('endturn').textContent = G.active === 'me' ? 'End Turn ➜' : "Vex's Turn…";
+  const mull = $('mulligan');
+  if (mull) mull.style.display = (!G.over && !G.mulliganUsed && !G.actedThisDuel && G.active === 'me') ? 'block' : 'none';
   $('log').innerHTML = G.logLines.map(l => `<div>${l}</div>`).join('');
   // hints
   if (G.over) hint(null);
+  else if (G.spellTarget && G.spellKind === 'buff') hint('Choose one of your creatures to bless (+2/+2)');
   else if (G.spellTarget) hint('Choose a target for your spell — a creature or Vex himself');
+  else if (G.selAtk >= 0 && guardsUp('foe')) hint('A Guard stands in the way — your creature must attack it first');
   else if (G.selAtk >= 0) hint('Choose a target — an enemy creature or Vex himself');
   else if (G.active === 'me') hint('Your turn: click a glowing card to play it, or a green-lit creature to attack');
   else hint(null);
   bindBoard();
+  // one-shot animation flags clear after the frame that used them
+  for (const who of ['me', 'foe']) G[who].board.forEach(m => { m.fresh = false; m.hit = false; });
 }
 function bindBoard() {
   document.querySelectorAll('[data-hand]').forEach(el => {
@@ -289,38 +312,49 @@ function bindBoard() {
     el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onBoard(who, +i); } });
   });
 }
+function playFromHand(i, target) {
+  const c = G.me.hand[i]; if (!c) return;
+  G.me.mana -= c.cost; G.me.hand.splice(i, 1); G.stats.cards++; G.actedThisDuel = true;
+  G.selHand = -1; G.spellTarget = false; G.spellKind = null;
+  if (c.spell) castSpell('me', c, target); else { summon('me', c); render(); }
+}
 function onHand(i) {
   if (!G || G.active !== 'me' || G.over) return;
   const c = G.me.hand[i]; if (!c) return;
   if (c.cost > G.me.mana) { hint('Not enough mana for ' + c.name + ' (cost ' + c.cost + ')'); return; }
   if (!c.spell && G.me.board.length >= 6) { hint('Your board is full (6 creatures)'); return; }
-  if (c.spell && c.spell === 'damage') { G.selHand = i; G.spellTarget = true; G.selAtk = -1; render(); return; }
-  G.me.mana -= c.cost; G.me.hand.splice(i, 1); G.stats.cards++;
-  if (c.spell) castSpell('me', c, { who: 'me', idx: -1 }); else { summon('me', c); render(); }
+  if (c.spell === 'damage') { G.selHand = i; G.spellTarget = true; G.spellKind = 'damage'; G.selAtk = -1; render(); return; }
+  if (c.spell === 'buff') {
+    if (!G.me.board.length) { hint('Grove Blessing needs one of your creatures on the board'); return; }
+    G.selHand = i; G.spellTarget = true; G.spellKind = 'buff'; G.selAtk = -1; render(); return;
+  }
+  playFromHand(i, { who: 'me', idx: -1 });
 }
 function onBoard(who, i) {
   if (!G || G.active !== 'me' || G.over) return;
   if (G.spellTarget) {
-    const c = G.me.hand[G.selHand]; if (!c) return;
-    G.me.mana -= c.cost; G.me.hand.splice(G.selHand, 1); G.stats.cards++;
-    G.selHand = -1; G.spellTarget = false;
-    castSpell('me', c, { who, idx: i }); return;
+    if (G.spellKind === 'buff' && who !== 'me') { hint('Grove Blessing targets your own creature'); return; }
+    playFromHand(G.selHand, { who, idx: i }); return;
   }
   if (who === 'me') {
     const m = G.me.board[i];
     if (m && m.ready) { G.selAtk = (G.selAtk === i ? -1 : i); render(); }
     else if (m) hint(m.name + ' is resting — it can attack next turn');
   } else if (G.selAtk >= 0) {
-    const a = G.selAtk; G.selAtk = -1; attack('me', a, 'foe', i);
+    const d = G.foe.board[i];
+    if (guardsUp('foe') && d && !d.guard) { hint('A Guard stands in the way — attack the Guard first'); return; }
+    const a = G.selAtk; G.selAtk = -1; G.actedThisDuel = true; attack('me', a, 'foe', i);
   }
 }
 $('foeHero').addEventListener('click', () => {
   if (!G || G.active !== 'me' || G.over) return;
   if (G.spellTarget) {
-    const c = G.me.hand[G.selHand]; if (!c) return;
-    G.me.mana -= c.cost; G.me.hand.splice(G.selHand, 1); G.stats.cards++;
-    G.selHand = -1; G.spellTarget = false; castSpell('me', c, { who: 'foe', idx: -1 });
-  } else if (G.selAtk >= 0) { const a = G.selAtk; G.selAtk = -1; attack('me', a, 'foe', -1); }
+    if (G.spellKind === 'buff') { hint('Grove Blessing targets your own creature'); return; }
+    playFromHand(G.selHand, { who: 'foe', idx: -1 });
+  } else if (G.selAtk >= 0) {
+    if (guardsUp('foe')) { hint('A Guard stands in the way — your creature must attack it first'); return; }
+    const a = G.selAtk; G.selAtk = -1; G.actedThisDuel = true; attack('me', a, 'foe', -1);
+  }
 });
 $('endturn').addEventListener('click', () => { if (G && G.active === 'me' && !G.over) { G.me.board.forEach(m => m.justPlayed = false); startTurn('foe'); } });
 document.addEventListener('keydown', e => {
@@ -334,8 +368,22 @@ function showTable() {
   $('titleScreen').classList.remove('on'); $('endScreen').classList.remove('on');
   $('table').classList.add('on'); document.body.classList.add('playing');
 }
+document.querySelectorAll('[data-diff]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    difficulty = btn.dataset.diff;
+    document.querySelectorAll('[data-diff]').forEach(b => b.classList.toggle('picked', b === btn));
+    sfx.play();
+  });
+});
 $('startBtn').addEventListener('click', () => { showTable(); newGame(); });
 $('againBtn').addEventListener('click', () => { showTable(); newGame(); });
+$('mulligan').addEventListener('click', mulligan);
+$('soundBtn').addEventListener('click', () => {
+  setMuted(!isMuted());
+  $('soundBtn').textContent = isMuted() ? '🔇' : '🔊';
+  if (!isMuted()) sfx.play();
+});
+renderRecord();
 
 // ember particles
 for (let i = 0; i < 22; i++) {
@@ -351,28 +399,31 @@ function stageShot(name) {
   if (name === 'cover') { $('titleScreen').classList.add('on'); return; }
   newGame(); showTable();
   if (name === 'play') {
-    // fast-forward a few real turns with a simple autopilot on both sides, then freeze mid-duel
-    G.foe.hp = 17; G.me.hp = 14; G.turn = 5;
+    // freeze a mid-duel board that shows the keywords: Guard, Shield and Charge
+    G.foe.hp = 17; G.me.hp = 14; G.turn = 5; G.actedThisDuel = true; G.mulliganUsed = true;
     G.me.maxMana = 5; G.me.mana = 3; G.foe.maxMana = 5; G.foe.mana = 2;
     G.me.board = [
-      { ...BYID.pyre, uid: 's1', curHp: 3, ready: true, justPlayed: false },
-      { ...BYID.wave, uid: 's2', curHp: 3, ready: true, justPlayed: false },
-      { ...BYID.sprout, uid: 's3', curHp: 2, ready: false, justPlayed: true },
+      { ...BYID.pyre, uid: 's1', curHp: 3, ready: true, justPlayed: false, shieldUp: false },
+      { ...BYID.sentinel, uid: 's2', curHp: 4, ready: true, justPlayed: false, shieldUp: true },
+      { ...BYID.sprout, uid: 's3', curHp: 2, ready: false, justPlayed: true, shieldUp: false },
     ];
     G.foe.board = [
-      { ...BYID.thorn, uid: 's4', curHp: 4, ready: false, justPlayed: false },
-      { ...BYID.emberfox, uid: 's5', curHp: 2, ready: false, justPlayed: false },
-      { ...BYID.tidepup, uid: 's6', curHp: 3, ready: false, justPlayed: false },
+      { ...BYID.bulwark, uid: 's4', curHp: 4, ready: false, justPlayed: false, shieldUp: false },
+      { ...BYID.emberfox, uid: 's5', curHp: 2, ready: false, justPlayed: false, shieldUp: false },
+      { ...BYID.tidepup, uid: 's6', curHp: 3, ready: false, justPlayed: false, shieldUp: false },
     ];
-    G.me.hand = [{ ...BYID.magma, uid: 'h1' }, { ...BYID.bolt, uid: 'h2' }, { ...BYID.comet, uid: 'h3' }, { ...BYID.bloom, uid: 'h4' }];
+    G.me.hand = [{ ...BYID.magma, uid: 'h1' }, { ...BYID.bolt, uid: 'h2' }, { ...BYID.nova, uid: 'h3' }, { ...BYID.blessing, uid: 'h4' }];
     G.foe.hand = [{ ...BYID.cinder, uid: 'f1' }, { ...BYID.pyre, uid: 'f2' }, { ...BYID.omen, uid: 'f3' }];
+    G.selAtk = 0; // Pyre Knight selected: the Guard lights up as the legal target
     G.active = 'me'; G.stats = { damage: 11, cards: 9 };
-    G.logLines = ['Pyre Knight attacks Thornback Bear (4 ⇄ 4).', 'Vex summons Ember Fox.', 'You cast Ember Bolt for 3!', 'Wave Dancer strikes Vex for 3!'];
-    render(); banner('YOUR TURN');
+    G.logLines = ['Pyre Knight attacks Tide Bulwark (4 ⇄ 2).', 'Vex summons Tide Bulwark.', "Dawn Sentinel's shield absorbs the blow!", 'You cast Ember Bolt for 3!'];
+    render();
+    $('banner').classList.remove('show'); // the screenshot should show the board itself
   } else if (name === 'win' || name === 'loss') {
     G.turn = 9; G.stats = { damage: 20, cards: 14 };
     if (name === 'win') { G.foe.hp = 0; G.me.hp = 14; } else { G.me.hp = 0; G.foe.hp = 6; G.stats.damage = 14; }
     G.over = true; showEnd(name === 'win');
+    $('endRecord').textContent = name === 'win' ? 'Record: 3W – 1L · fastest win 8 turns' : 'Record: 3W – 2L · fastest win 8 turns';
   }
 }
 const shot = params.get('shot');

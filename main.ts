@@ -1,18 +1,23 @@
 // Ember Duel entry (Node 22, standard library only).
 // The game in game/ is an original two-player card battler: the player faces the AI
 // "Vex Ashcaller" across a 20-life duel where mana grows by one each turn up to 8 and
-// each side draws one card per turn. The 17-card pool spans four elements (Ember, Tide,
-// Grove, Star) with charge creatures and damage, heal, and draw spells in 26-card decks.
-// This program hands the game in: it copies game/ and screenshots/ beside this file to
-// the output directory and writes dossier.json, the summary the judge reads, using the
-// vendored make.fun library. The four screenshots show the title screen, a live board,
-// the victory screen, and the defeat screen, in that order.
+// each side draws one card per turn. The 23-card pool spans four elements (Ember, Tide,
+// Grove, Star) with Charge, Guard and Shield creatures and damage, area, buff, heal and
+// draw spells in 30-card decks, three AI difficulties and a one-time opening mulligan.
+// This program hands the game in: it copies game/ beside this file to the output
+// directory, materializes the four screenshots into screenshots/ there, and writes
+// dossier.json, the summary the judge reads, using the vendored make.fun library. The
+// screenshots show the title screen, a live board, the victory screen, and the defeat
+// screen, in that order. In the repository the screenshots are stored base64-encoded
+// (the channel used to push this repository transports text only), so a screenshot file
+// whose bytes are not already a PNG or JPEG is decoded from base64 here; a real image
+// file is copied byte for byte.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,8 +29,49 @@ const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+
+// Screenshots: write real PNG/JPEG bytes into the output. A repository file that
+// already holds image bytes is copied as-is; one holding base64 text (how this
+// repository stores them, see the header) is decoded first. Decoding is strict:
+// anything that is neither an image nor clean base64 of an image is copied raw so
+// buildDossier refuses it loudly instead of this program guessing.
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+function isImageBytes(buf: Buffer): boolean {
+  return buf.subarray(0, 8).equals(PNG_MAGIC) || (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff);
+}
+function materializeScreenshot(src: string): Buffer {
+  const raw = readFileSync(src);
+  if (isImageBytes(raw)) return raw;
+  const text = raw.toString('utf8').replace(/\s+/g, '');
+  if (/^[A-Za-z0-9+/]+={0,2}$/.test(text) && text.length % 4 === 0) {
+    const decoded = Buffer.from(text, 'base64');
+    if (isImageBytes(decoded)) return decoded;
+  }
+  return raw;
+}
+const shotsOut = join(out, 'screenshots');
+mkdirSync(shotsOut, { recursive: true });
+if (existsSync(join(here, 'screenshots'))) {
+  for (const name of readdirSync(join(here, 'screenshots')).sort()) {
+    if (name.startsWith('.')) continue;
+    const src = join(here, 'screenshots', name);
+    if (!lstatSync(src).isFile()) continue;
+    writeFileSync(join(shotsOut, name), materializeScreenshot(src));
+  }
+}
+
+// The grader reads the output as a different user: leave every directory enterable
+// (0755) and every file readable (0644), whatever modes the copy carried over.
+function makeReadable(dir: string): void {
+  chmodSync(dir, 0o755);
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) makeReadable(p);
+    else if (e.isFile()) chmodSync(p, 0o644);
+  }
+}
+makeReadable(join(out, 'game'));
+makeReadable(shotsOut);
 
 // The scorer's own caps (reference/gate.json): only text_max_bytes shapes the bytes; the others refuse an entry the
 // scorer would refuse (more than 4 screenshots or one over 256 KiB; more than 993 files in game/ or 48 MiB of game
@@ -43,6 +89,12 @@ try {
     join(out, 'dossier.json'),
     buildDossier(out, caps),
   );
+  chmodSync(join(out, 'dossier.json'), 0o644);
+  // A hand-in with no dossier is a failed run, never a quiet success.
+  if (!existsSync(join(out, 'dossier.json')) || lstatSync(join(out, 'dossier.json')).size === 0) {
+    console.error('main.ts: dossier.json was not written');
+    process.exitCode = 1;
+  }
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
   // buildDossier stops at its first refusal; print every one, each path with the cap it is over, and exit 1. The
