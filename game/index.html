@@ -118,6 +118,42 @@
   @keyframes lowpulse { 50% { box-shadow: 0 0 0 5px rgba(255,60,40,.55); } }
   #mulligan { display: none; position: absolute; right: 22px; top: 60%; padding: 10px 16px; font-size: 14.5px; font-family: inherit; color: #fff7e0; background: linear-gradient(180deg,#5e3a8a,#3c2450); border: 2px solid #c9a2e8; border-radius: 10px; cursor: pointer; z-index: 6; box-shadow: 0 6px 18px rgba(0,0,0,.5); }
   #soundBtn { position: absolute; right: 16px; top: 12px; width: 44px; height: 44px; font-size: 20px; background: rgba(20,10,34,.7); border: 1px solid #6e437f; border-radius: 50%; cursor: pointer; z-index: 8; }
+  /* ---------- cover fan, chain, intent, feel ---------- */
+  .title { font-size: 50px; }
+  .subtitle { font-size: 16px; margin-top: 2px; }
+  #coverFan { display: flex; justify-content: center; margin-top: 6px; height: 132px; }
+  .fancard { width: 96px; height: 128px; margin: 0 -9px; cursor: default; }
+  .diffrow { margin-top: 12px; }
+  .btn { margin-top: 16px; padding: 11px 40px; }
+  .howto { margin-top: 14px; font-size: 13.5px; line-height: 1.55; padding: 11px 18px; }
+  .record { margin-top: 10px; }
+  .fancard .art { height: 52px; font-size: 34px; }
+  .fancard .cname { font-size: 11px; } .fancard .ctext { font-size: 9.5px; }
+  .fan0 { transform: rotate(-11deg) translateY(9px); } .fan1 { transform: rotate(-4deg) translateY(2px); }
+  .fan2 { transform: rotate(4deg) translateY(2px); } .fan3 { transform: rotate(11deg) translateY(9px); }
+  #intent { font-size: 15px; font-weight: bold; color: #ffe9a8; background: rgba(20,10,34,.8); border: 1px solid #c9a24c; border-radius: 8px; padding: 5px 12px; white-space: nowrap; }
+  #chainBadge { align-self: center; font-size: 14px; letter-spacing: .5px; color: #b9a67f; background: rgba(20,10,34,.7); border: 1px solid #4a2c5e; border-radius: 999px; padding: 3px 16px; margin-top: 3px; }
+  #chainBadge.lit { color: #ffd27a; border-color: #ff9a3c; box-shadow: 0 0 14px rgba(255,150,40,.55); }
+  .card.ignite { box-shadow: 0 0 0 2px #ff9a3c, 0 0 20px rgba(255,140,40,.75), 0 8px 18px rgba(0,0,0,.55); }
+  .minion.poisonm { border-color: #9be08a; }
+  .minion.poisonm .art { box-shadow: inset 0 0 0 3px rgba(140,255,120,.55); }
+  .minion.legendm { border-color: #ffd94c; box-shadow: 0 0 16px rgba(255,210,80,.5), 0 8px 18px rgba(0,0,0,.55); }
+  #myHand .card { animation: dealin .28s ease-out; }
+  @keyframes dealin { from { transform: translateY(26px) rotate(3deg); opacity: 0; } to { transform: translateY(0) rotate(0); opacity: 1; } }
+  #myHand .card:nth-child(1) { transform: rotate(-4deg); } #myHand .card:nth-child(2) { transform: rotate(-2deg) translateY(-3px); }
+  #myHand .card:nth-child(3) { transform: rotate(0deg) translateY(-5px); } #myHand .card:nth-child(4) { transform: rotate(2deg) translateY(-3px); }
+  #myHand .card:nth-child(5) { transform: rotate(4deg); } #myHand .card:nth-child(6) { transform: rotate(6deg) translateY(2px); }
+  #myHand .card.playable:hover, #myHand .card.playable:focus-visible { transform: translateY(-18px) scale(1.07) rotate(0deg); }
+  #myHand .card.selected { transform: translateY(-22px) scale(1.09) rotate(0deg); }
+  .hero { width: 84px; height: 84px; }
+  .board { min-height: 114px; }
+  .minion { height: 118px; } .minion .art { height: 44px; font-size: 32px; }
+  .card { height: 142px; } .card .art { height: 50px; font-size: 38px; }
+  .card.mini { height: 64px; }
+  #table { padding: 4px 14px; }
+  #banner { top: 39%; font-size: 38px; }
+  .burst { position: absolute; left: 50%; top: 38%; width: 9px; height: 9px; border-radius: 50%; background: radial-gradient(circle, #ffd27a, #ff7a2f 65%, transparent 72%); pointer-events: none; animation: burstout 1.4s ease-out forwards; }
+  @keyframes burstout { from { transform: translate(0,0) scale(1); opacity: 1; } to { transform: translate(var(--dx), var(--dy)) scale(.3); opacity: 0; } }
 </style>
 </head>
 <body>
@@ -125,6 +161,12 @@
   <div id="titleScreen" class="screen">
     <div class="title">EMBER DUEL</div>
     <div class="subtitle">Flame · Tide · Grove · Star</div>
+    <div id="coverFan" aria-label="Signature cards of the four elements"></div>
+    <div class="diffrow" role="group" aria-label="Choose your deck">
+      <button class="diffbtn picked" data-deck="ember">🔥 Ember Rush<small>Charge in, burn face</small></button>
+      <button class="diffbtn" data-deck="tide">🌊 Tide Control<small>Guard walls, removal, late legends</small></button>
+      <button class="diffbtn" data-deck="grove">🌿 Grove Midrange<small>Poison trades, Rebirth value</small></button>
+    </div>
     <div class="diffrow" role="group" aria-label="Difficulty">
       <button class="diffbtn" data-diff="squire">Squire<small>Vex at 18 life, gentle play</small></button>
       <button class="diffbtn picked" data-diff="knight">Knight<small>Vex at 20 life, a fair duel</small></button>
@@ -132,9 +174,11 @@
     </div>
     <button id="startBtn" class="btn">⚔ &nbsp;Begin the Duel</button>
     <div class="howto">
-      Two duelists, <b>20 life</b> each. Spend <b>mana crystals</b> to summon creatures and cast spells — 23 cards across four elements.
+      Two duelists, <b>20 life</b> each. Spend <b>mana crystals</b> to summon creatures and cast spells — 26 cards across four elements, in three decks.
       Creatures rest the turn they arrive (⚡ <b>Charge</b> ones strike at once). 🛡 <b>Guard</b> creatures must be attacked first;
-      ✦ <b>Shield</b> ignores the first damage taken. Spells burn, bless, heal and draw.
+      ✦ <b>Shield</b> ignores the first damage taken; ☠ <b>Poison</b> destroys any creature it damages.
+      Play two same-element cards in a row to <b>🔥 Ignite</b> your chain for bonus damage, and 🕊️ <b>Rebirth</b> fallen creatures from your graveyard.
+      Watch Vex's <b>intent icon</b> — ☠ Lethal, ⚔ Removing, 🗡 Pressing, 🌱 Building — and counter his plan.
       You may <b>mulligan</b> your opening hand once. Click a card to play it, click a glowing creature, then click its target.
       Reduce <b>Vex the Ashcaller</b> to 0 life to win!
     </div>
@@ -159,11 +203,13 @@
         <div class="face">🧙‍♂️</div><div class="hname">VEX ASHCALLER</div><div class="hp" id="foeHp">20</div>
       </div>
       <div class="mana" id="foeMana"></div>
+      <div id="intent" title="Vex's intent">🌱 Building</div>
     </div>
     <div class="row" id="foeHand"></div>
     <div class="boardlabel">— Vex's creatures —</div>
     <div class="board" id="foeBoard"></div>
     <div class="divider"></div>
+    <div id="chainBadge">Chain: play two same-element cards to Ignite</div>
     <div class="board" id="myBoard"></div>
     <div class="boardlabel">— Your creatures —</div>
     <div class="heroZone">

@@ -1,6 +1,8 @@
 // Ember Duel card pool and deck building. Original names and glyphs; four elements
 // (flame, tide, grove, star). Keywords: Charge (attacks at once), Guard (enemy
-// creatures must attack it first), Shield (ignores the first damage it takes).
+// creatures must attack it first), Shield (ignores the first damage it takes),
+// Poison (destroys any creature it damages). Three ready-made decks to pick from:
+// Ember Rush (flame speed), Tide Control (tide answers), Grove Midrange (grove bulk).
 'use strict';
 
 // ---------- deterministic RNG (seeded so screenshot scenes are stable) ----------
@@ -34,16 +36,34 @@ export const POOL = [
   { id:'bloom',   name:'Second Bloom',    el:'grove', icon:'🌸', cost:2, spell:'heal', amount:5, text:'Spell: restore 5 life to your hero.' },
   { id:'blessing',name:'Grove Blessing',  el:'grove', icon:'🌿', cost:2, spell:'buff', amount:2, text:'Spell: give a friendly creature +2/+2.' },
   { id:'omen',    name:'Star Omen',       el:'star',  icon:'🔮', cost:3, spell:'draw', amount:2, text:'Spell: draw 2 cards.' },
+  { id:'venom',   name:'Venomfang Serpent',el:'grove',icon:'🐍', cost:2, atk:1, hp:2, text:'☠ Poison — destroys any creature it damages.', poison:true },
+  { id:'scorpion',name:'Star Scorpion',   el:'star',  icon:'🦂', cost:3, atk:2, hp:3, text:'☠ Poison — destroys any creature it damages.', poison:true, rare:true },
+  { id:'rebirth', name:'Rebirth',         el:'star',  icon:'🕊️', cost:3, spell:'rebirth', text:'Spell: return your strongest fallen creature to your hand.' },
 ];
 export const BYID = Object.fromEntries(POOL.map(c => [c.id, c]));
 
-// 30-card deck, same list for both duelists.
-export function buildDeck() {
-  const ids = ['cinder','cinder','emberfox','emberfox','pyre','pyre','magma','phoenix',
-    'tidepup','tidepup','bulwark','wave','wave','levi',
-    'sprout','sprout','thorn','thorn','thornwall','elder',
-    'scribe','sentinel','stargaze','comet','comet',
-    'bolt','bolt','nova','surge','bloom','blessing','omen'];
+// Three 30-card ready-made decks. Ember Rush races face with flame and Charge;
+// Tide Control answers threats and wins late; Grove Midrange trades with bulk,
+// Poison and Rebirth. Vex always brings the Ember list.
+export const DECKS = {
+  ember: { name: 'Ember Rush', blurb: 'Flame speed — Charge in, burn face',
+    ids: ['cinder','cinder','emberfox','emberfox','pyre','pyre','magma','phoenix',
+      'tidepup','tidepup','bulwark','wave','levi',
+      'sprout','sprout','thorn','thorn','thornwall','elder',
+      'scribe','sentinel','stargaze','comet',
+      'bolt','bolt','nova','surge','bloom','blessing','omen'] },
+  tide: { name: 'Tide Control', blurb: 'Tide answers — Guard walls, removal, late legends',
+    ids: ['tidepup','tidepup','bulwark','bulwark','wave','wave','levi','levi',
+      'surge','surge','scribe','scribe','sentinel','sentinel','stargaze','omen','omen','rebirth',
+      'scorpion','comet','pyre','nova','bolt','thornwall','elder','bloom','blessing',
+      'cinder','emberfox','phoenix'] },
+  grove: { name: 'Grove Midrange', blurb: 'Grove bulk — Poison trades and Rebirth value',
+    ids: ['sprout','sprout','venom','venom','thorn','thorn','thornwall','thornwall','elder','elder',
+      'bloom','bloom','blessing','blessing','rebirth','rebirth','scorpion','sentinel','stargaze',
+      'tidepup','bulwark','wave','pyre','magma','scribe','omen','bolt','nova','comet','levi'] },
+};
+export function buildDeck(deckId) {
+  const ids = (DECKS[deckId] || DECKS.ember).ids;
   return shuffle(ids.map(id => ({ ...BYID[id], uid: id + '-' + Math.floor(rnd() * 1e9) })));
 }
 
@@ -52,6 +72,7 @@ export function keywordBadges(c) {
   if (c.charge) kws.push('⚡ Charge');
   if (c.guard) kws.push('🛡 Guard');
   if (c.shield) kws.push('✦ Shield');
+  if (c.poison) kws.push('☠ Poison');
   if (c.drawOnSummon) kws.push('✎ Draw');
   return kws;
 }

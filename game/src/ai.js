@@ -3,6 +3,11 @@
 //  knight  — greedy curve play, trades up, takes lethal when it sees it
 //  warlord — counts lethal across board, Charge and spells, removes Guard first,
 //            holds removal for real threats, and trades for value
+// Vex plays the Element Chain too (same-element cards in a row to Ignite),
+// respects Poison (never feeds a big creature to a 1-attack serpent), casts
+// Rebirth when his graveyard holds a creature worth reviving, and shows a
+// readable intent icon — Lethal, Removing, Pressing or Building — so the
+// player can read his plan and counter it.
 'use strict';
 
 export function createAi(api) {
@@ -24,6 +29,23 @@ export function createAi(api) {
     return dmg;
   }
 
+  // Vex's readable intent: what his next turn is shaping up to do.
+  function computeIntent() {
+    const G = getG(); if (!G) return { icon: '🌱', label: 'Building', detail: '' };
+    const p = G.foe;
+    if (!guardsUp('me') && faceDamageAvailable() >= G.me.hp)
+      return { icon: '☠', label: 'Lethal', detail: 'Vex can finish you next turn — Guard up or heal!' };
+    const burn = p.hand.find(c => c.spell === 'damage');
+    const killable = G.me.board.find(m => !m.shieldUp && ((burn && m.curHp <= burn.amount) || (p.board.some(a => a.poison) && m.atk >= 3)));
+    const aoeValue = p.hand.some(c => c.spell === 'aoe') && G.me.board.filter(m => m.curHp <= 2 && !m.shieldUp).length >= 2;
+    if (killable || aoeValue)
+      return { icon: '⚔', label: 'Removing', detail: 'Vex holds removal for your creatures' };
+    const boardAtk = p.board.reduce((s, m) => s + m.atk, 0);
+    if (boardAtk >= 6)
+      return { icon: '🗡', label: 'Pressing', detail: 'Vex will push damage at your hero' };
+    return { icon: '🌱', label: 'Building', detail: 'Vex is developing his board' };
+  }
+
   function aiTurn() {
     const G = getG();
     if (G.over) return;
@@ -40,10 +62,13 @@ export function createAi(api) {
       else playable.sort((a, b) => (b[0].cost - a[0].cost));
       // Warlord on a lethal turn: Charge and burn first, everything else later.
       if (lethal) playable.sort((a, b) => ((b[0].charge || b[0].spell === 'damage') ? 1 : 0) - ((a[0].charge || a[0].spell === 'damage') ? 1 : 0));
+      // Element Chain: prefer the card that Ignites (same element as the last one played).
+      else if (diff !== 'squire') playable.sort((a, b) => (p.chain.wouldIgnite(b[0].el) ? 1 : 0) - (p.chain.wouldIgnite(a[0].el) ? 1 : 0));
       const [card, idx] = playable[0];
 
       if (card.spell === 'heal' && p.hp > 14 && !lethal) { aiAttack(); return; } // hold the heal
       if (card.spell === 'buff' && !p.board.length) { aiAttack(); return; } // nothing to bless yet
+      if (card.spell === 'rebirth' && !p.grave.length) { aiAttack(); return; } // nothing to revive yet
       if (!card.spell && p.board.length >= 6) { aiAttack(); return; }
 
       p.mana -= card.cost; p.hand.splice(idx, 1);
@@ -55,7 +80,7 @@ export function createAi(api) {
             let best = -1, bestVal = -1;
             G.me.board.forEach((m, i) => {
               if (m.curHp <= card.amount && !m.shield) {
-                const val = m.atk + (m.guard ? 4 : 0) + (m.charge ? 1 : 0);
+                const val = m.atk + (m.guard ? 4 : 0) + (m.charge ? 1 : 0) + (m.poison ? 3 : 0);
                 if (val > bestVal) { bestVal = val; best = i; }
               }
             });
@@ -97,12 +122,14 @@ export function createAi(api) {
           target = Math.floor(rnd() * G.me.board.length);
         } else {
           // Trade up: kill something worth at least as much, ideally surviving.
+          // Poison: a poison attacker kills anything it touches; a poison defender
+          // kills its attacker back, so only trade into one with a cheap creature.
           let bestScore = -1;
           G.me.board.forEach((d, di) => {
-            const kills = d.curHp <= m.atk && !d.shield;
-            const survives = m.curHp > d.atk;
-            if (kills && (survives || d.atk >= m.atk)) {
-              const score = d.atk * 2 + (survives ? 3 : 0) + (d.charge ? 1 : 0);
+            const kills = !d.shieldUp && (d.curHp <= m.atk || m.poison);
+            const survives = !d.poison && m.curHp > d.atk;
+            if (kills && (survives || d.atk >= m.atk || (m.poison && d.atk >= 3))) {
+              const score = d.atk * 2 + (survives ? 3 : 0) + (d.charge ? 1 : 0) + (m.poison ? d.curHp : 0) - (d.poison ? m.atk : 0);
               if (score > bestScore) { bestScore = score; target = di; }
             }
           });
@@ -121,5 +148,5 @@ export function createAi(api) {
     playOne();
   }
 
-  return { aiTurn };
+  return { aiTurn, computeIntent };
 }

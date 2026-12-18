@@ -1,9 +1,12 @@
 // Ember Duel entry (Node 22, standard library only).
 // The game in game/ is an original two-player card battler: the player faces the AI
 // "Vex Ashcaller" across a 20-life duel where mana grows by one each turn up to 8 and
-// each side draws one card per turn. The 23-card pool spans four elements (Ember, Tide,
-// Grove, Star) with Charge, Guard and Shield creatures and damage, area, buff, heal and
-// draw spells in 30-card decks, three AI difficulties and a one-time opening mulligan.
+// each side draws one card per turn. The 26-card pool spans four elements (Ember, Tide,
+// Grove, Star) with Charge, Guard, Shield and Poison creatures and damage, area, buff,
+// heal, draw and Rebirth spells. Three ready-made 30-card decks (Ember Rush, Tide
+// Control, Grove Midrange), an Element Chain that Ignites for bonus damage when
+// same-element cards are played in a row, a graveyard with Rebirth, a readable AI
+// intent icon, three AI difficulties and a one-time opening mulligan.
 // This program hands the game in: it copies game/ beside this file to the output
 // directory, materializes the four screenshots into screenshots/ there, and writes
 // dossier.json, the summary the judge reads, using the vendored make.fun library. The
