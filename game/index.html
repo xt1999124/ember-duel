@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ember Duel — a card battler of flame, tide, grove and star</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; background: #0b0714; font-family: Georgia, 'Times New Roman', serif; color: #f3e9d2; }
+  #app { position: fixed; inset: 0; background: radial-gradient(120% 90% at 50% 0%, #2a1638 0%, #160b24 45%, #0b0714 100%); }
+  #app::before { content: ''; position: absolute; inset: 0; background: radial-gradient(60% 40% at 50% 55%, rgba(255,140,40,.10), transparent 70%); pointer-events: none; }
+  .ember { position: absolute; border-radius: 50%; background: radial-gradient(circle, #ffd27a, #ff7a2f 60%, transparent 70%); opacity: .7; animation: rise linear infinite; pointer-events: none; }
+  @keyframes rise { from { transform: translateY(20px); opacity: 0; } 15% { opacity: .8; } to { transform: translateY(-92vh) translateX(30px); opacity: 0; } }
+  /* ---------- screens ---------- */
+  .screen { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; z-index: 5; }
+  .screen.on { display: flex; }
+  .title { font-size: 84px; letter-spacing: 6px; font-weight: bold; background: linear-gradient(180deg, #ffe9a8, #ff9a3c 55%, #d94f1e); -webkit-background-clip: text; background-clip: text; color: transparent; text-shadow: 0 0 42px rgba(255,140,40,.25); }
+  .subtitle { font-size: 19px; letter-spacing: 4px; color: #cdbb96; margin-top: 6px; text-transform: uppercase; }
+  .btn { margin-top: 26px; padding: 13px 44px; font-size: 20px; letter-spacing: 2px; font-family: inherit; color: #fff7e0; background: linear-gradient(180deg, #b44a1c, #7e2a10); border: 2px solid #e8a34c; border-radius: 10px; cursor: pointer; box-shadow: 0 6px 22px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.25); }
+  .btn:hover { filter: brightness(1.15); }
+  .btn:focus-visible, .card:focus-visible, .minion:focus-visible, .hero:focus-visible { outline: 3px solid #ffd27a; outline-offset: 2px; }
+  .howto { margin-top: 24px; max-width: 640px; text-align: center; font-size: 15px; line-height: 1.65; color: #d8c9a6; background: rgba(20,10,34,.55); border: 1px solid #4a2c5e; border-radius: 12px; padding: 14px 22px; }
+  .howto b { color: #ffd27a; }
+  .endtitle { font-size: 76px; letter-spacing: 5px; font-weight: bold; }
+  .endtitle.win { background: linear-gradient(180deg,#fff3b0,#ffb340 60%,#e06a1e); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .endtitle.loss { background: linear-gradient(180deg,#cfd6ff,#7d86c9 60%,#454a7d); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .stats { margin-top: 18px; display: flex; gap: 34px; font-size: 17px; color: #d8c9a6; }
+  .stats b { display: block; font-size: 34px; color: #ffe9a8; text-align: center; }
+  /* ---------- table ---------- */
+  #table { position: absolute; inset: 0; display: none; flex-direction: column; z-index: 3; padding: 8px 14px; }
+  #table.on { display: flex; }
+  .row { display: flex; align-items: center; justify-content: center; gap: 10px; }
+  .heroZone { display: flex; align-items: center; gap: 14px; justify-content: center; padding: 2px 0; }
+  .hero { position: relative; width: 92px; height: 92px; border-radius: 50%; border: 3px solid #e8a34c; background: radial-gradient(circle at 35% 30%, #5a2c6e, #241033 70%); display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; box-shadow: 0 8px 24px rgba(0,0,0,.55); flex: none; }
+  .hero .face { font-size: 34px; line-height: 1; }
+  .hero .hname { font-size: 9.5px; letter-spacing: .3px; color: #e9d9ae; margin-top: 2px; width: 100%; text-align: center; padding: 0 14px 0 4px; }
+  .hero .hp { position: absolute; right: -18px; bottom: -10px; width: 44px; height: 44px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ff8a7a, #b51f1f 70%); border: 2px solid #ffd9c9; font-size: 23px; font-weight: bold; display: flex; align-items: center; justify-content: center; color: #fff; }
+  .hero.targetable { box-shadow: 0 0 0 3px #ff5a3c, 0 0 26px rgba(255,90,60,.7); }
+  .hero.hurt { animation: shake .3s; }
+  @keyframes shake { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+  .mana { display: flex; gap: 4px; align-items: center; min-width: 150px; }
+  .crystal { width: 20px; height: 20px; transform: rotate(45deg); border: 2px solid #9ad7ff; border-radius: 4px; background: #173a5e; }
+  .crystal.full { background: linear-gradient(135deg,#bfe9ff,#2f8fe0); box-shadow: 0 0 8px rgba(80,180,255,.8); }
+  .manatext { font-size: 17px; color: #bfe9ff; margin-left: 6px; font-weight: bold; }
+  .deckinfo { font-size: 14px; color: #b9a67f; min-width: 150px; text-align: right; }
+  .board { flex: 1; display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 126px; }
+  .boardlabel { font-size: 12px; letter-spacing: 3px; color: #8f7ba8; text-align: center; text-transform: uppercase; }
+  .divider { height: 2px; background: linear-gradient(90deg, transparent, #6e437f, #e8a34c, #6e437f, transparent); margin: 2px 60px; position: relative; }
+  #banner { position: absolute; left: 50%; top: 46%; transform: translate(-50%,-50%); font-size: 44px; letter-spacing: 4px; font-weight: bold; color: #ffe9a8; text-shadow: 0 0 30px rgba(255,150,40,.8), 0 3px 0 #5e2408; opacity: 0; pointer-events: none; z-index: 9; transition: opacity .25s; white-space: nowrap; }
+  #banner.show { opacity: 1; }
+  #endturn { display: none; position: absolute; right: 22px; top: 47%; transform: translateY(-50%); padding: 14px 20px; font-size: 17px; letter-spacing: 1px; font-family: inherit; color: #fff7e0; background: linear-gradient(180deg,#3f7d3a,#25521f); border: 2px solid #9be08a; border-radius: 10px; cursor: pointer; z-index: 6; box-shadow: 0 6px 18px rgba(0,0,0,.5); }
+  body.playing #endturn { display: block; }
+  body.playing #log { display: block; }
+  #endturn:disabled { filter: grayscale(.7) brightness(.6); cursor: default; }
+  #log { display: none; position: absolute; left: 16px; top: 47%; transform: translateY(-50%); width: 190px; font-size: 12.5px; line-height: 1.5; color: #c9b98f; background: rgba(16,8,28,.6); border: 1px solid #3c2450; border-radius: 10px; padding: 8px 10px; z-index: 4; max-height: 180px; overflow: hidden; }
+  #log div { border-bottom: 1px dotted rgba(200,170,110,.2); padding: 1px 0; }
+  /* ---------- cards ---------- */
+  .card { width: 118px; height: 158px; border-radius: 12px; border: 3px solid #8a6a3b; position: relative; cursor: pointer; flex: none; box-shadow: 0 8px 18px rgba(0,0,0,.55); transition: transform .15s; overflow: hidden; }
+  .card .art { height: 62px; display: flex; align-items: center; justify-content: center; font-size: 42px; text-shadow: 0 3px 8px rgba(0,0,0,.6); }
+  .card .cname { font-size: 13.5px; font-weight: bold; text-align: center; padding: 3px 4px; background: rgba(0,0,0,.35); letter-spacing: .3px; }
+  .card .ctext { font-size: 11.5px; text-align: center; padding: 4px 6px; line-height: 1.35; color: #f0e3c0; }
+  .card .cost { position: absolute; top: -2px; left: -2px; width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #bfe9ff, #1f6fc4 75%); border: 2px solid #dff3ff; font-size: 20px; font-weight: bold; display: flex; align-items: center; justify-content: center; color: #fff; z-index: 2; }
+  .card .atk, .card .chp { position: absolute; bottom: -2px; width: 36px; height: 36px; border-radius: 50%; font-size: 21px; font-weight: bold; display: flex; align-items: center; justify-content: center; color: #fff; z-index: 2; }
+  .card .atk { left: -2px; background: radial-gradient(circle at 35% 30%, #ffe08a, #d98a1c 75%); border: 2px solid #fff0c0; }
+  .card .chp { right: -2px; background: radial-gradient(circle at 35% 30%, #ff8a7a, #b51f1f 75%); border: 2px solid #ffd9c9; }
+  .card.flame { background: linear-gradient(180deg,#5e1c10,#2c0d08); } .card.flame .art { background: radial-gradient(circle at 50% 60%, #ff9a3c, #8a2c0d 75%); }
+  .card.tide  { background: linear-gradient(180deg,#0d2c4e,#08182c); } .card.tide .art  { background: radial-gradient(circle at 50% 60%, #4cc3ff, #14508a 75%); }
+  .card.grove { background: linear-gradient(180deg,#173d1c,#0a1f0e); } .card.grove .art { background: radial-gradient(circle at 50% 60%, #7fe08a, #256b2e 75%); }
+  .card.star  { background: linear-gradient(180deg,#3d2c0d,#201604); } .card.star .art  { background: radial-gradient(circle at 50% 60%, #ffe98a, #8a6a14 75%); }
+  .card.rare { border-color: #6ec3ff; box-shadow: 0 0 14px rgba(110,195,255,.45), 0 8px 18px rgba(0,0,0,.55); }
+  .card.legend { border-color: #ffd94c; box-shadow: 0 0 20px rgba(255,210,80,.65), 0 8px 18px rgba(0,0,0,.55); }
+  .card.playable:hover, .card.playable:focus-visible { transform: translateY(-16px) scale(1.06); z-index: 8; }
+  .card.unplayable { filter: grayscale(.55) brightness(.65); cursor: default; }
+  .card.selected { transform: translateY(-20px) scale(1.08); box-shadow: 0 0 0 3px #ffd27a, 0 14px 26px rgba(0,0,0,.6); z-index: 8; }
+  .card.back { background: repeating-linear-gradient(45deg,#33204d 0 8px,#241538 8px 16px); border-color: #6e437f; cursor: default; display: flex; align-items: center; justify-content: center; font-size: 40px; color: #c9a2e8; }
+  .card.mini { width: 52px; height: 72px; }
+  .card.mini .art { height: 34px; font-size: 20px; } .card.mini .cname { font-size: 8px; } .card.mini .ctext { display: none; }
+  .card.mini .cost, .card.mini .atk, .card.mini .chp { width: 22px; height: 22px; font-size: 13px; }
+  /* ---------- minions on board ---------- */
+  .minion { width: 104px; height: 130px; border-radius: 12px; border: 3px solid #8a6a3b; position: relative; cursor: pointer; flex: none; box-shadow: 0 8px 18px rgba(0,0,0,.55); overflow: hidden; transition: transform .12s; }
+  .minion .art { height: 52px; display: flex; align-items: center; justify-content: center; font-size: 36px; text-shadow: 0 3px 8px rgba(0,0,0,.6); }
+  .minion .cname { font-size: 12px; font-weight: bold; text-align: center; padding: 2px 3px; background: rgba(0,0,0,.35); }
+  .minion .ctext { font-size: 10.5px; text-align: center; padding: 3px 5px; color: #f0e3c0; line-height: 1.3; }
+  .minion .atk, .minion .chp { position: absolute; bottom: -2px; width: 34px; height: 34px; border-radius: 50%; font-size: 20px; font-weight: bold; display: flex; align-items: center; justify-content: center; color: #fff; z-index: 2; }
+  .minion .atk { left: -2px; background: radial-gradient(circle at 35% 30%, #ffe08a, #d98a1c 75%); border: 2px solid #fff0c0; }
+  .minion .chp { right: -2px; background: radial-gradient(circle at 35% 30%, #ff8a7a, #b51f1f 75%); border: 2px solid #ffd9c9; }
+  .minion .chp.hurt { color: #ffb3a3; }
+  .minion.flame { background: linear-gradient(180deg,#5e1c10,#2c0d08); } .minion.flame .art { background: radial-gradient(circle at 50% 60%, #ff9a3c, #8a2c0d 75%); }
+  .minion.tide  { background: linear-gradient(180deg,#0d2c4e,#08182c); } .minion.tide .art  { background: radial-gradient(circle at 50% 60%, #4cc3ff, #14508a 75%); }
+  .minion.grove { background: linear-gradient(180deg,#173d1c,#0a1f0e); } .minion.grove .art { background: radial-gradient(circle at 50% 60%, #7fe08a, #256b2e 75%); }
+  .minion.star  { background: linear-gradient(180deg,#3d2c0d,#201604); } .minion.star .art  { background: radial-gradient(circle at 50% 60%, #ffe98a, #8a6a14 75%); }
+  .minion.ready { box-shadow: 0 0 0 2px #9be08a, 0 0 16px rgba(140,255,120,.5); }
+  .minion.selected { box-shadow: 0 0 0 3px #ffd27a, 0 0 22px rgba(255,210,100,.7); transform: translateY(-6px); }
+  .minion.targetable { box-shadow: 0 0 0 3px #ff5a3c, 0 0 20px rgba(255,90,60,.65); }
+  .minion.sleeping { filter: brightness(.75) saturate(.6); }
+  .minion .zzz { position: absolute; top: 4px; right: 8px; font-size: 15px; color: #bcd3ff; }
+  .dmgfloat { position: absolute; font-size: 30px; font-weight: bold; color: #ff6a4c; text-shadow: 0 2px 0 #400b02, 0 0 14px rgba(255,90,40,.8); pointer-events: none; z-index: 10; animation: floatup .9s ease-out forwards; }
+  .healfloat { color: #8aff9a; text-shadow: 0 2px 0 #063d10, 0 0 14px rgba(90,255,120,.8); }
+  @keyframes floatup { from { transform: translateY(0); opacity: 1; } to { transform: translateY(-54px); opacity: 0; } }
+  #hint { position: absolute; right: 16px; top: 58%; width: 196px; font-size: 13.5px; line-height: 1.45; text-align: center; color: #ffe9a8; background: rgba(20,10,34,.8); border: 1px solid #6e437f; border-radius: 8px; padding: 7px 10px; z-index: 7; }
+  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+</head>
+<body>
+<div id="app" aria-label="Ember Duel card game">
+  <div id="titleScreen" class="screen">
+    <div class="title">EMBER DUEL</div>
+    <div class="subtitle">Flame · Tide · Grove · Star</div>
+    <button id="startBtn" class="btn">⚔ &nbsp;Begin the Duel</button>
+    <div class="howto">
+      Two duelists, <b>20 life</b> each. Spend <b>mana crystals</b> to summon creatures and cast spells.
+      Creatures rest the turn they arrive (⚡ <b>Charge</b> ones strike at once), then attack enemy creatures or the rival duelist.
+      Click a card to play it, click a glowing creature, then click its target. Reduce <b>Vex the Ashcaller</b> to 0 life to win!
+    </div>
+  </div>
+  <div id="endScreen" class="screen">
+    <div id="endTitle" class="endtitle win">VICTORY</div>
+    <div id="endSub" class="subtitle">The embers bow to you</div>
+    <div class="stats">
+      <div><b id="stTurns">9</b>Turns</div>
+      <div><b id="stDamage">20</b>Damage dealt</div>
+      <div><b id="stCards">14</b>Cards played</div>
+      <div><b id="stLife">14</b>Life remaining</div>
+    </div>
+    <button id="againBtn" class="btn">↻ &nbsp;Duel Again</button>
+  </div>
+  <div id="table">
+    <div class="heroZone">
+      <div class="deckinfo" id="foeDeck">Deck 24 · Hand 4</div>
+      <div class="hero" id="foeHero" tabindex="0" role="button" aria-label="Vex the Ashcaller">
+        <div class="face">🧙‍♂️</div><div class="hname">VEX ASHCALLER</div><div class="hp" id="foeHp">20</div>
+      </div>
+      <div class="mana" id="foeMana"></div>
+    </div>
+    <div class="row" id="foeHand"></div>
+    <div class="boardlabel">— Vex's creatures —</div>
+    <div class="board" id="foeBoard"></div>
+    <div class="divider"></div>
+    <div class="board" id="myBoard"></div>
+    <div class="boardlabel">— Your creatures —</div>
+    <div class="heroZone">
+      <div class="deckinfo" id="myDeck">Deck 24 · Hand 4</div>
+      <div class="hero" id="myHero" tabindex="0" role="button" aria-label="You, the Ember Knight">
+        <div class="face">🛡️</div><div class="hname">YOU · EMBER KNIGHT</div><div class="hp" id="myHp">20</div>
+      </div>
+      <div class="mana" id="myMana"></div>
+    </div>
+    <div class="row" id="myHand"></div>
+  </div>
+  <div id="log" aria-hidden="true"></div>
+  <button id="endturn" disabled>End Turn ➜</button>
+  <div id="hint" style="display:none"></div>
+  <div id="banner"></div>
+  <p id="status" role="status" aria-live="polite"></p>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
